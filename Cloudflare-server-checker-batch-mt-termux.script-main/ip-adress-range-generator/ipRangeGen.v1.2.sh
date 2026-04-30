@@ -1,220 +1,364 @@
 #!/system/bin/sh
-depo="$(dirname $(realpath $0))"
-busybox echo -e "\n### IP range generator rentang hingga 0.0.0.0/8\n### atau 0.0.0.0 - 0.255.255.255\n### Karya: kahlil Gibran, kurcaciJelek, dkk\n"
-if [ ! -d "$depo/cache" ]
-then
-mkdir $depo/cache
-fi
-if [ -z "$1" ]
-then
-busybox echo -e "\nSilahkan ketik: bash $0 minIp maksIP\n### Contoh: bash $0 0.0.1.1 0.2.20.25"
-kill -9 $$
-fi
-if [ -z "$2" ]
-then
-busybox echo -e "\nSilahkan ketik: bash $0 minIp maksIP\n### Contoh: bash $0 0.0.1.1 0.2.20.25"
-kill -9 $$
-fi
 
-if [ "$2" == "$1" ]
-then
-busybox echo -e "\nSilahkan ketik: bash $0 minIp maksIP\n"
-kill -9 $$
-fi
-busybox echo -n "$1" > $depo/min
-busybox echo -n "$2" > $depo/max
-busybox echo -n "$1" > $depo/mina
-busybox echo -n "$2" > $depo/maxb
+# ============================================
+# IP Range Generator v1.2
+# ============================================
+# Fungsi: Generate IP untuk rentang yang melintasi batas subnet /16
+# Contoh: 10.0.1.1 - 10.2.50.100
+# ============================================
 
-if [ -z "$(cat $depo/min|grep "\.")" ]
-then
-busybox echo -e "\nFormat IP salah\n"
-kill -9 $$
-fi
+set -e
 
-if [ -z "$(cat $depo/max|grep "\.")" ]
-then
-busybox echo -e "\nFormat IP salah\n"
-kill -9 $$
-fi
+# Konfigurasi
+SCRIPT_DIR="$(dirname "$(realpath "$0")")"
+CACHE_BASE="$SCRIPT_DIR/cache"
+CACHE_KEDUA="$CACHE_BASE/kedua"
+CACHE_KETIGA="$CACHE_BASE/ketiga"
+CACHE_KEEMPAT="$CACHE_BASE/keempat"
+OUTPUT_FILE="$SCRIPT_DIR/outputIpRange.txt"
+DATE_SUFFIX="$(date +%s)"
 
-if [ ! -z "$(echo $1|grep "[a-zA-Z]")" ]
-then
-busybox echo -e "Salah ..\nHarus angka\n"
-kill -9 $$
-fi
+# ============================================
+# Fungsi bantuan
+# ============================================
 
-if [ ! -z "$(echo $2|grep "[a-zA-Z]")" ]
-then
-busybox echo -e "Salah ..\nHarus angka\n"
-kill -9 $$
-fi
+error_exit() {
+    echo -e "\n### ERROR: $1\n" >&2
+    exit 1
+}
 
-busybox sed -i "s|\.| |g" $depo/mina
-busybox sed -i "s|\.| |g" $depo/maxb
-busybox sed -i "s|\.||g" $depo/min
-busybox sed -i "s|\.||g" $depo/max
-sleep 2
+show_usage() {
+    echo -e "\nPenggunaan: bash $0 minIp maksIp"
+    echo -e "Contoh: bash $0 0.0.1.1 0.2.20.25\n"
+}
 
+validate_ip() {
+    local ip="$1"
+    local label="$2"
+    
+    # Cek format
+    case "$ip" in
+        ""|*[!0-9.]*) error_exit "Format $label '$ip' salah (harus angka dan titik)" ;;
+        *.*.*.*) ;;
+        *) error_exit "Format $label '$ip' salah" ;;
+    esac
+    
+    # Cek tiap oktet tidak lebih dari 255
+    IFS='.' read -r o1 o2 o3 o4 <<< "$ip"
+    for octet in "$o1" "$o2" "$o3" "$o4"; do
+        [ "$octet" -gt 255 ] 2>/dev/null && error_exit "Nilai oktet $octet > 255 (tidak valid)"
+    done
+}
 
+get_octets() {
+    IFS='.' read -r o1 o2 o3 o4 <<< "$1"
+    echo "$o1 $o2 $o3 $o4"
+}
 
-firstpre="$(cat $depo/mina|busybox awk '{print $1}')"
-scndpre="$(cat $depo/mina|busybox awk '{print $2}')"
-thirdpre="$(cat $depo/mina|busybox awk '{print $3}')"
-fourpre="$(cat $depo/mina|busybox awk '{print $4}')"
-#
-firstpost="$(cat $depo/maxb|busybox awk '{print $1}')"
-scndpost="$(cat $depo/maxb|busybox awk '{print $2}')"
-thirdpost="$(cat $depo/maxb|busybox awk '{print $3}')"
-fourpost="$(cat $depo/maxb|busybox awk '{print $4}')"
-#
-#if [ "$firstpre" -gt "$firstpost" ]
-#then
-#busybox echo -e "\nSalah...\nMin IP harus kecil dari IP maksimal\n"
-#kill -9 $$
-#fi
+# ============================================
+# Inisialisasi
+# ============================================
 
-#if [ "$scndpre" -gt "$scndpost" ]
-#then
-#if [ "$firstpre" == "$firstpost" ]
-#then
-#busybox echo -e "\nSalah...\nMin IP harus kecil dari IP maksimal\n"
-#kill -9 $$
-#fi
-#fi
+init() {
+    # Banner
+    echo -e "\n### IP Range Generator v1.2"
+    echo -e "### Untuk rentang yang melintasi batas subnet /16"
+    echo -e "### Karya: kahlil Gibran, kurcaciJelek, dkk\n"
+    
+    # Validasi input
+    [ -z "$1" ] && show_usage && error_exit "IP minimum diperlukan"
+    [ -z "$2" ] && show_usage && error_exit "IP maksimum diperlukan"
+    [ "$1" = "$2" ] && error_exit "IP minimum dan maksimum harus berbeda"
+    
+    # Validasi format
+    validate_ip "$1" "IP minimum"
+    validate_ip "$2" "IP maksimum"
+    
+    # Siapkan direktori cache
+    mkdir -p "$CACHE_BASE" "$CACHE_KEDUA" "$CACHE_KETIGA" "$CACHE_KEEMPAT"
+    
+    # Bersihkan output lama
+    [ -f "$OUTPUT_FILE" ] && rm "$OUTPUT_FILE"
+}
 
-if [ "$thirdpre" -gt "$thirdpost" ]
-then
-if [ "$scndpre" == "$scndpost" ]
-then
-busybox echo -e "\nSalah...\nMin IP harus kecil dari IP maksimal\n"
-kill -9 $$
-fi
-fi
+# ============================================
+# Parsing dan validasi IP
+# ============================================
 
-if [ "$fourpre" -gt "$fourpost" ]
-then
-if [ "$thirdpre" == "$thirdpost" ]
-then
-busybox echo -e "\nSalah...\nMin IP harus kecil dari IP maksimal\n"
-kill -9 $$
-fi
-fi
+parse_and_validate() {
+    read -r min_o1 min_o2 min_o3 min_o4 <<< "$(get_octets "$1")"
+    read -r max_o1 max_o2 max_o3 max_o4 <<< "$(get_octets "$2")"
+    
+    # Validasi oktet1 harus sama (kelas A yang sama)
+    if [ "$min_o1" != "$max_o1" ]; then
+        error_exit "Rentang lintas /8 tidak didukung (terlalu banyak host)"
+    fi
+    
+    # Validasi min < max untuk oktet2
+    if [ "$min_o2" -gt "$max_o2" ]; then
+        error_exit "IP minimum lebih besar dari maksimum (oktet2)"
+    fi
+    
+    echo "$min_o1 $min_o2 $min_o3 $min_o4"
+    echo "$max_o1 $max_o2 $max_o3 $max_o4"
+}
 
-if [ "$fourpost" -gt "255" ]
-then
-busybox echo -e "\nSalah..!Alamat Diluar jangkauan."
-kill -9 $$
-fi
-if [ "$thirdpost" -gt "255" ]
-then
-busybox echo -e "\nSalah..!Alamat Diluar jangkauan."
-kill -9 $$
-fi
-if [ "$scndpost" -gt "255" ]
-then
-busybox echo -e "\nSalah..!Alamat Diluar jangkauan."
-kill -9 $$
-fi
-if [ "$firstpost" -gt "255" ]
-then
-busybox echo -e "\nSalah..!Alamat Diluar jangkauan."
-kill -9 $$
-fi
+# ============================================
+# Level 1: Generate berdasarkan oktet2
+# ============================================
 
-if [ "$fourpre" -gt "255" ]
-then
-busybox echo -e "\nSalah..!Alamat Diluar jangkauan."
-kill -9 $$
-fi
-if [ "$thirdpre" -gt "255" ]
-then
-busybox echo -e "\nSalah..!Alamat Diluar jangkauan."
-kill -9 $$
-fi
-if [ "$scndpre" -gt "255" ]
-then
-busybox echo -e "\nSalah..!Alamat Diluar jangkauan."
-kill -9 $$
-fi
-if [ "$firstpre" -gt "255" ]
-then
-busybox echo -e "\nSalah..!Alamat Diluar jangkauan."
-kill -9 $$
-fi
-busybox echo -e "### Sedang membuat rentang $1 s/d $2...\n### Tunggu yah bro...\n"
-#busybox echo -e "#!$(readlink /proc/$$/exe)\nfind $depo/cache/3 -type f > $depo/ren34\ncat $depo/ren34|busybox sort -n > $depo/ren34lo\ncat $depo/ren34lo|busybox awk '{print \"cat \" \$0 \"|busybox awk -v tiga=\\\"\\\$(basename \" \$0 \")\\\" \\\x27{print \\\"$firstpre.$scndpre.\\\" tiga \\\".\\\"\\\$0}\\\x27 >> $depo/ipoutput.txt\"}' > $depo/00-\$(basename \$0)\nbash $depo/00-\$(basename \$0)" > $depo/01-$(basename $0)
-#sleep 2
+generate_by_octet2() {
+    local min_o2="$1"
+    local max_o2="$2"
+    local min_o3="$3"
+    local max_o3="$4"
+    
+    local diff=$((max_o2 - min_o2))
+    
+    if [ $diff -eq 0 ]; then
+        # Seharusnya tidak masuk ke v1.2 kalau sama
+        error_exit "Oktek2 sama, gunakan v1.1"
+        
+    elif [ $diff -eq 1 ]; then
+        # Hanya dua nilai oktet2
+        handle_two_octet2_values "$min_o2" "$max_o2" "$min_o3" "$max_o3"
+        
+    else
+        # Lebih dari dua nilai oktet2 (ada middle values)
+        handle_multiple_octet2_values "$min_o2" "$max_o2" "$min_o3" "$max_o3"
+    fi
+}
 
-if [ "$scndpost" -gt "$scndpre" ]
-then
+# ============================================
+# Level 2: Handle oktet2 values
+# ============================================
 
-if [ ! -d "$depo/kedua" ]
-then
-mkdir $depo/kedua
-fi
-if [ ! -d "$depo/ketiga" ]
-then
-mkdir $depo/ketiga
-fi
-if [ ! -d "$depo/keempat" ]
-then
-mkdir $depo/keempat
-fi
-if [ "$(($scndpost-$scndpre))" -lt "2" ]
-then
-busybox seq $thirdpre 255 > $depo/kedua/$scndpre
-if [ "$thirdpost" == "0" ]
-then
-echo -n $thirdpost > $depo/kedua/$scndpost
-fi
-if [ "$thirdpost" -gt "0" ]
-then
-busybox seq 0 $thirdpost > $depo/kedua/$scndpost
-fi
-fi
+handle_two_octet2_values() {
+    local min_o2="$1"
+    local max_o2="$2"
+    local min_o3="$3"
+    local max_o3="$4"
+    
+    echo "### Memproses 2 nilai oktet2: $min_o2 dan $max_o2"
+    
+    # Nilai pertama (min) - dari min_o3 sampai 255
+    seq "$min_o3" 255 > "$CACHE_KEDUA/$min_o2"
+    
+    # Nilai kedua (max) - dari 0 sampai max_o3
+    if [ "$max_o3" -eq 0 ]; then
+        echo -n "$max_o3" > "$CACHE_KEDUA/$max_o2"
+    else
+        seq 0 "$max_o3" > "$CACHE_KEDUA/$max_o2"
+    fi
+}
 
-if [ "$(($scndpost-$scndpre))" -gt "1" ]
-then
-busybox seq $thirdpre 255 > $depo/kedua/$scndpre
-busybox seq $(($scndpre+1)) $(($scndpost-1)) > $depo/keduamiddle
+handle_multiple_octet2_values() {
+    local min_o2="$1"
+    local max_o2="$2"
+    local min_o3="$3"
+    local max_o3="$4"
+    
+    echo "### Memproses multiple oktet2: $min_o2 s/d $max_o2"
+    
+    # Nilai pertama (min) - dari min_o3 sampai 255
+    seq "$min_o3" 255 > "$CACHE_KEDUA/$min_o2"
+    
+    # Nilai tengah (antara min dan max) - full range 0-255
+    local middle_start=$((min_o2 + 1))
+    local middle_end=$((max_o2 - 1))
+    
+    if [ $middle_start -le $middle_end ]; then
+        seq "$middle_start" "$middle_end" > "$CACHE_KEDUA/middle_values"
+        
+        # Buat script untuk generate middle values
+        local middle_script="$CACHE_BASE/middle_gen_$$.sh"
+        {
+            echo "#!/system/bin/sh"
+            echo "folder=\"\$(dirname \"\$(realpath \"\$0\")\")\""
+            while read -r o2_val; do
+                echo "seq 0 255 > \"\$folder/cache/kedua/$o2_val\""
+            done < "$CACHE_KEDUA/middle_values"
+        } > "$middle_script"
+        
+        chmod +x "$middle_script"
+        sh "$middle_script"
+        rm -f "$middle_script" "$CACHE_KEDUA/middle_values"
+    fi
+    
+    # Nilai terakhir (max) - dari 0 sampai max_o3
+    if [ "$max_o3" -eq 0 ]; then
+        echo -n "$max_o3" > "$CACHE_KEDUA/$max_o2"
+    else
+        seq 0 "$max_o3" > "$CACHE_KEDUA/$max_o2"
+    fi
+}
 
-if [ "$thirdpost" == "0" ]
-then
-echo -n $thirdpost > $depo/kedua/$scndpost
-fi
-if [ "$thirdpost" -gt "0" ]
-then
-busybox seq 0 $thirdpost > $depo/kedua/$scndpost
-fi
-busybox echo -e "#!$(readlink /proc/$$/exe)\nfolder=\"\$(dirname \$(realpath \$0))\"" > $depo/A-$(basename $0)
-cat $depo/keduamiddle|busybox awk '{print "busybox seq 0 255 > \$folder/kedua/" $0 }' >> $depo/A-$(basename $0)
-bash $depo/A-$(basename $0)
-fi
-find $depo/kedua -type f > $depo/ip2
-busybox echo -e "#!$(readlink /proc/$$/exe)\ncurpath=\"\$(dirname \$(realpath \$0))\"" > $depo/B-$(basename $0)
-cat $depo/ip2|busybox awk '{print "cat \"" $0 "\"|busybox awk -v tiga=\"\$(basename " $0 ")\" \x27{print tiga\".\" \$0}\x27 >> \$curpath/ketiga/bulanTahun.txt"}' >> $depo/B-$(basename $0)
-bash $depo/B-$(basename $0)
-if [ "$fourpost" == "0" ]
-then
-echo -n $fourpost > $depo/keempat/$scndpost.$thirdpost
-fi
-if [ "$fourpost" -gt "1" ]
-then
-busybox seq 0 $fourpost > $depo/keempat/$scndpost.$thirdpost
-fi
-busybox seq $fourpre 255 > $depo/keempat/$scndpre.$thirdpre
-busybox echo -e "#!$(readlink /proc/$$/exe)\nfolder=\"\$(dirname \$(realpath \$0))\"" > $depo/C-$(basename $0)
-cat $depo/ketiga/bulanTahun.txt|busybox awk '{print "if [ ! -f \"\$folder/keempat/" $0 "\" ]\nthen\nbusybox seq 0 255 > \$folder/keempat/" $0 "\nfi\n#"}' >> $depo/C-$(basename $0)
-bash $depo/C-$(basename $0)
-sleep 2
-find $depo/keempat -type f > $depo/finishing.txt
-cat $depo/finishing.txt|busybox sort -n > $depo/finishing2.txt
-busybox echo -e "#!$(readlink /proc/$$/exe)\ncurpath=\"\$(dirname \$(realpath \$0))\"" > $depo/D-$(basename $0)
-cat $depo/finishing2.txt|busybox awk -v parent=$firstpre '{print "cat \"" $0 "\"|busybox awk -v tiga=\"\$(basename " $0 ")\" \x27{print " parent "\".\" tiga \".\" \$0}\x27 >> \$curpath/outputIpRange.txt"}' >> $depo/D-$(basename $0)
-bash $depo/D-$(basename $0)
-busybox echo -e "\n## selesai."
-fi
+# ============================================
+# Level 3: Konversi oktet2 -> oktet3
+# ============================================
 
-mv $depo/outputIpRange.txt $depo/outputIpRange-$(date +%s).txt
-mv $depo/*-$(basename $0) $depo/cache
+convert_octet2_to_octet3() {
+    echo "### Mengkonversi oktet2 ke oktet3..."
+    
+    # Kumpulkan semua file di cache/kedua
+    find "$CACHE_KEDUA" -type f > "$CACHE_BASE/file_list_$$"
+    
+    # Buat script untuk konversi ke format "oktet2.oktet3"
+    local convert_script="$CACHE_BASE/convert_$$.sh"
+    {
+        echo "#!/system/bin/sh"
+        echo "curpath=\"\$(dirname \"\$(realpath \"\$0\")\")\""
+        while read -r filepath; do
+            local o2_val=$(basename "$filepath")
+            echo "cat \"$filepath\" | while read -r o3_val; do"
+            echo "    echo \"$o2_val.\$o3_val\" >> \"\$curpath/cache/ketiga/octet_combo.txt\""
+            echo "done"
+        done < "$CACHE_BASE/file_list_$$"
+    } > "$convert_script"
+    
+    chmod +x "$convert_script"
+    sh "$convert_script"
+    
+    rm -f "$convert_script" "$CACHE_BASE/file_list_$$"
+}
+
+# ============================================
+# Level 4: Generate oktet4
+# ============================================
+
+generate_octet4() {
+    local min_o4="$1"
+    local max_o4="$2"
+    local min_o2="$3"
+    local min_o3="$4"
+    local max_o2="$5"
+    local max_o3="$6"
+    
+    echo "### Membuat file oktet4..."
+    
+    # File untuk nilai min (dari min_o4 sampai 255)
+    seq "$min_o4" 255 > "$CACHE_KEEMPAT/$min_o2.$min_o3"
+    
+    # File untuk nilai max (dari 0 sampai max_o4)
+    if [ "$max_o4" -eq 0 ]; then
+        echo -n "$max_o4" > "$CACHE_KEEMPAT/$max_o2.$max_o3"
+    else
+        seq 0 "$max_o4" > "$CACHE_KEEMPAT/$max_o2.$max_o3"
+    fi
+    
+    # Gabungkan hasil dari tahap sebelumnya dengan oktet4
+    local combo_file="$CACHE_KETIGA/octet_combo.txt"
+    
+    if [ -f "$combo_file" ]; then
+        local fill_script="$CACHE_BASE/fill_octet4_$$.sh"
+        {
+            echo "#!/system/bin/sh"
+            echo "folder=\"\$(dirname \"\$(realpath \"\$0\")\")\""
+            while read -r octet_pair; do
+                # octet_pair format: "o2.o3"
+                echo "if [ ! -f \"\$folder/cache/keempat/$octet_pair\" ]; then"
+                echo "    seq 0 255 > \"\$folder/cache/keempat/$octet_pair\""
+                echo "fi"
+            done < "$combo_file"
+        } > "$fill_script"
+        
+        chmod +x "$fill_script"
+        sh "$fill_script"
+        rm -f "$fill_script"
+    fi
+}
+
+# ============================================
+# Level 5: Final assembly
+# ============================================
+
+assemble_final_output() {
+    local first_octet="$1"
+    
+    echo "### Menyusun output akhir..."
+    
+    # Kumpulkan semua file di cache/keempat
+    find "$CACHE_KEEMPAT" -type f > "$CACHE_BASE/final_files_$$"
+    sort -n "$CACHE_BASE/final_files_$$" > "$CACHE_BASE/final_files_sorted_$$"
+    
+    # Buat script final
+    local final_script="$CACHE_BASE/final_$$.sh"
+    {
+        echo "#!/system/bin/sh"
+        echo "curpath=\"\$(dirname \"\$(realpath \"\$0\")\")\""
+        while read -r filepath; do
+            local octet_pair=$(basename "$filepath")  # format: "o2.o3"
+            echo "cat \"$filepath\" | while read -r o4_val; do"
+            echo "    echo \"$first_octet.\$octet_pair.\$o4_val\" >> \"\$curpath/$OUTPUT_FILE\""
+            echo "done"
+        done < "$CACHE_BASE/final_files_sorted_$$"
+    } > "$final_script"
+    
+    chmod +x "$final_script"
+    sh "$final_script"
+    
+    rm -f "$final_script" "$CACHE_BASE/final_files_$$" "$CACHE_BASE/final_files_sorted_$$"
+}
+
+# ============================================
+# Cleanup
+# ============================================
+
+cleanup() {
+    # Hapus semua file temporary
+    rm -rf "$CACHE_KEDUA" "$CACHE_KETIGA" "$CACHE_KEEMPAT"
+    rm -f "$CACHE_BASE"/*_$$.sh "$CACHE_BASE"/*_$$ 2>/dev/null || true
+    
+    # Hapus script temporary yang mungkin tertinggal
+    rm -f "$SCRIPT_DIR"/[A-D]-* 2>/dev/null || true
+    rm -f "$SCRIPT_DIR"/[a-z]*.txt 2>/dev/null || true
+}
+
+# ============================================
+# Main
+# ============================================
+
+main() {
+    init "$@"
+    
+    echo "### Sedang membuat rentang $1 s/d $2..."
+    echo "### Proses bisa memakan waktu untuk rentang besar...\n"
+    
+    # Parse dan validasi
+    read -r first_octet min_o2 min_o3 min_o4 <<< "$(parse_and_validate "$1" "$2" | head -1)"
+    read -r first_octet_max max_o2 max_o3 max_o4 <<< "$(parse_and_validate "$1" "$2" | tail -1)"
+    
+    # Level 1-2: Generate berdasarkan oktet2
+    generate_by_octet2 "$min_o2" "$max_o2" "$min_o3" "$max_o3"
+    
+    # Level 3: Konversi oktet2+oktet3 ke format kombinasi
+    convert_octet2_to_octet3
+    
+    # Level 4: Generate oktet4
+    generate_octet4 "$min_o4" "$max_o4" "$min_o2" "$min_o3" "$max_o2" "$max_o3"
+    
+    # Level 5: Assembly final
+    assemble_final_output "$first_octet"
+    
+    # Tampilkan hasil
+    if [ -f "$OUTPUT_FILE" ]; then
+        echo -e "\n### Hasil generate IP:"
+        cat "$OUTPUT_FILE"
+        
+        local total_lines=$(wc -l < "$OUTPUT_FILE")
+        echo -e "\n### Selesai! Total IP: $total_lines"
+        
+        # Simpan dengan timestamp
+        mv "$OUTPUT_FILE" "${SCRIPT_DIR}/outputIpRange-${DATE_SUFFIX}.txt"
+        echo "### Disimpan sebagai: outputIpRange-${DATE_SUFFIX}.txt"
+    else
+        error_exit "Tidak ada output yang dihasilkan"
+    fi
+    
+    # Cleanup
+    cleanup
+    echo "### Temporary files dibersihkan"
+}
+
+# Jalankan
+main "$@"

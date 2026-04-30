@@ -1,111 +1,113 @@
 #!/system/bin/sh
-folderip="$(dirname $(realpath $0))"
-if [ ! -f "$folderip/ipRangeGen.v1.1.sh" ]
-then
-busybox echo -e "\n### Tidak ada program kedua ipRangeGen.v1.1.sh\n### silahkan unduh di github jendraljack\n"
-kill -9 $$
-fi
 
-if [ ! -f "$folderip/ipRangeGen.v1.2.sh" ]
-then
-busybox echo -e "\n### Tidak ada program kedua ipRangeGen.v1.1.sh\n### silahkan unduh di github jendraljack\n"
-kill -9 $$
-fi
+# ============================================
+# IP Range Generator - Main Dispatcher
+# ============================================
+# Fungsi: Memvalidasi input dan memilih generator yang tepat
+# ============================================
 
-busybox echo -e "\n### IP range generator rentang hingga 0.0.0.0/8\n### atau 0.0.0.0 - 0.255.255.254 / 16juta host\n### Karya: kahlil Gibran, kurcaciJelek, dkk\n"
-if [ -f "$folderip/ipoutput.txt" ]
-then
-rm $folderip/ipoutput.txt
-fi
-###
-if [ ! -d "$folderip/cache/3" ]
-then
-mkdir -p $folderip/cache/3
-fi
-if [ -z "$1" ]
-then
-busybox echo -e "\nSilahkan ketik: bash $0 minIp maksIP\n### Contoh: bash $0 0.0.1.1 0.0.20.25"
-kill -9 $$
-fi
-if [ -z "$2" ]
-then
-busybox echo -e "\nSilahkan ketik: bash $0 minIp maksIP\n### Contoh: bash $0 0.0.1.1 0.0.20.25"
-kill -9 $$
-fi
+set -e  # Berhenti jika ada error
 
-if [ "$2" == "$1" ]
-then
-busybox echo -e "\nSilahkan ketik: bash $0 minIp maksIP\n"
-kill -9 $$
-fi
-busybox echo -n "$1" > $folderip/min
-busybox echo -n "$2" > $folderip/max
-busybox echo -n "$1" > $folderip/mina
-busybox echo -n "$2" > $folderip/maxb
+# Konfigurasi
+SCRIPT_DIR="$(dirname "$(realpath "$0")")"
+GENERATOR_V11="$SCRIPT_DIR/ipRangeGen.v1.1.sh"
+GENERATOR_V12="$SCRIPT_DIR/ipRangeGen.v1.2.sh"
 
-if [ -z "$(cat $folderip/min|grep "\.")" ]
-then
-busybox echo -e "\nFormat IP salah\n"
-kill -9 $$
-fi
+# ============================================
+# Fungsi bantuan
+# ============================================
 
-if [ -z "$(cat $folderip/max|grep "\.")" ]
-then
-busybox echo -e "\nFormat IP salah\n"
-kill -9 $$
-fi
+error_exit() {
+    echo -e "\n### ERROR: $1\n" >&2
+    exit 1
+}
 
-if [ ! -z "$(echo $1|grep "[a-zA-Z]")" ]
-then
-busybox echo -e "Salah ..\nHarus angka\n"
-kill -9 $$
-fi
+show_usage() {
+    echo -e "\nPenggunaan: bash $0 minIp maksIp"
+    echo -e "Contoh: bash $0 0.0.1.1 0.0.20.25\n"
+}
 
-if [ ! -z "$(echo $2|grep "[a-zA-Z]")" ]
-then
-busybox echo -e "Salah ..\nHarus angka\n"
-kill -9 $$
-fi
+check_dependencies() {
+    if [ ! -f "$GENERATOR_V11" ]; then
+        error_exit "File $GENERATOR_V11 tidak ditemukan\nSilakan download dari github jendraljack"
+    fi
+    if [ ! -f "$GENERATOR_V12" ]; then
+        error_exit "File $GENERATOR_V12 tidak ditemukan\nSilakan download dari github jendraljack"
+    fi
+}
 
-busybox sed -i "s|\.| |g" $folderip/mina
-busybox sed -i "s|\.| |g" $folderip/maxb
-busybox sed -i "s|\.||g" $folderip/min
-busybox sed -i "s|\.||g" $folderip/max
-sleep 2
+validate_ip_format() {
+    local ip="$1"
+    case "$ip" in
+        ""|*[!0-9.]*) return 1 ;;  # Ada karakter non-angka/non-titik
+        *.*.*.*) return 0 ;;        # Format titik valid
+        *) return 1 ;;
+    esac
+}
 
+get_octet1() {
+    echo "$1" | cut -d. -f1
+}
 
+get_octet2() {
+    echo "$1" | cut -d. -f2
+}
 
-firstpre="$(cat $folderip/mina|busybox awk '{print $1}')"
-scndpre="$(cat $folderip/mina|busybox awk '{print $2}')"
-thirdpre="$(cat $folderip/mina|busybox awk '{print $3}')"
-fourpre="$(cat $folderip/mina|busybox awk '{print $4}')"
-#
-firstpost="$(cat $folderip/maxb|busybox awk '{print $1}')"
-scndpost="$(cat $folderip/maxb|busybox awk '{print $2}')"
-thirdpost="$(cat $folderip/maxb|busybox awk '{print $3}')"
-fourpost="$(cat $folderip/maxb|busybox awk '{print $4}')"
+# ============================================
+# Validasi input
+# ============================================
 
-if [ "$firstpre" != "$firstpost" ]
-then
-busybox echo -e "\n### Maaf.\n### belum mendukung rentang < 0.0.0.0/8\n### terlalu banyak host.\n"
-kill -9 $$
-fi
+banner() {
+    echo -e "\n### IP Range Generator"
+    echo -e "### Mendukung rentang hingga /8 (16 juta host)"
+    echo -e "### Karya: kahlil Gibran, kurcaciJelek, dkk\n"
+}
 
+# ============================================
+# Main program
+# ============================================
 
-if [ "$firstpre" == "$firstpost" ]
-then
-if [ "$scndpre" == "$scndpost" ]
-then
-busybox echo -e "#!$(readlink /proc/$$/exe)\n$(readlink /proc/$$/exe) \"$folderip/ipRangeGen.v1.1.sh\" $1 $2" > $folderip/main$(basename $0)
-$(readlink /proc/$$/exe) "$folderip/main$(basename $0)"
-fi
-fi
+main() {
+    # Cek dependencies
+    check_dependencies
+    
+    # Tampilkan banner
+    banner
+    
+    # Validasi jumlah argumen
+    [ -z "$1" ] && show_usage && error_exit "Argumen 1 (IP minimum) diperlukan"
+    [ -z "$2" ] && show_usage && error_exit "Argumen 2 (IP maksimum) diperlukan"
+    
+    # Validasi format IP
+    validate_ip_format "$1" || error_exit "Format IP '$1' salah (harus angka dan titik)"
+    validate_ip_format "$2" || error_exit "Format IP '$2' salah (harus angka dan titik)"
+    
+    # Validasi IP min < IP max
+    [ "$1" = "$2" ] && error_exit "IP minimum dan maksimum harus berbeda"
+    
+    # Ambil oktet pertama
+    local oct1_min=$(get_octet1 "$1")
+    local oct1_max=$(get_octet1 "$2")
+    
+    # Cek apakah melewati batas /8
+    if [ "$oct1_min" != "$oct1_max" ]; then
+        error_exit "Belum mendukung rentang lintas /8 (terlalu banyak host ~16 juta+)"
+    fi
+    
+    # Tentukan generator yang sesuai berdasarkan oktet kedua
+    local oct2_min=$(get_octet2 "$1")
+    local oct2_max=$(get_octet2 "$2")
+    
+    if [ "$oct2_min" = "$oct2_max" ]; then
+        # Dalam subnet /16 yang sama
+        echo "### Menggunakan generator v1.1 (rentang dalam /16)..."
+        exec "$GENERATOR_V11" "$1" "$2"
+    else
+        # Melintasi batas subnet /16
+        echo "### Menggunakan generator v1.2 (rentang lintas /16)..."
+        exec "$GENERATOR_V12" "$1" "$2"
+    fi
+}
 
-if [ "$firstpre" == "$firstpost" ]
-then
-if [ "$scndpre" -lt "$scndpost" ]
-then
-busybox echo -e "#!$(readlink /proc/$$/exe)\n$(readlink /proc/$$/exe) \"$folderip/ipRangeGen.v1.2.sh\" $1 $2" > $folderip/main$(basename $0)
-$(readlink /proc/$$/exe) "$folderip/main$(basename $0)"
-fi
-fi
+# Jalankan
+main "$@"
